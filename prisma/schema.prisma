@@ -66,6 +66,11 @@ enum ParticipantStatus {
   LEFT
 }
 
+enum DevicePlatform {
+  ANDROID
+  IOS
+}
+
 enum NotificationType {
   LIKE
   COMMENT
@@ -133,16 +138,16 @@ model User {
   likes                  Like[]
   commentLikes           CommentLike[]
   trybeMembers           TrybeMember[]
-  trybesCreated          Trybe[]              @relation("TrybeCreator")
-  following              Follow[]             @relation("FollowerRelation")
-  followers              Follow[]             @relation("FollowingRelation")
+  trybesCreated          Trybe[]                 @relation("TrybeCreator")
+  following              Follow[]                @relation("FollowerRelation")
+  followers              Follow[]                @relation("FollowingRelation")
   activities             Activity[]
   conversationMembers    ConversationMember[]
-  messagesSent           Message[]            @relation("MessageSender")
-  cliqueSessionsCreated  CliqueSession[]      @relation("CliqueCreator")
+  messagesSent           Message[]               @relation("MessageSender")
+  cliqueSessionsCreated  CliqueSession[]         @relation("CliqueCreator")
   cliqueParticipants     CliqueParticipant[]
-  notificationsReceived  Notification[]       @relation("NotificationRecipient")
-  notificationsTriggered Notification[]       @relation("NotificationActor")
+  notificationsReceived  Notification[]          @relation("NotificationRecipient")
+  notificationsTriggered Notification[]          @relation("NotificationActor")
   goals                  UserGoal[]
   achievements           UserAchievement[]
   subscription           Subscription?
@@ -150,10 +155,12 @@ model User {
   passwordResets         PasswordReset[]
   postReports            PostReport[]
   hiddenPosts            HiddenPost[]
-  trybeEventsCreated     TrybeEvent[]         @relation("TrybeEventCreator")
+  trybeEventsCreated     TrybeEvent[]            @relation("TrybeEventCreator")
   trybeEventRsvps        TrybeEventRsvp[]
-  blocksMade             UserBlock[]          @relation("BlockerRelation")
-  blockedBy              UserBlock[]          @relation("BlockedRelation")
+  blocksMade             UserBlock[]             @relation("BlockerRelation")
+  blockedBy              UserBlock[]             @relation("BlockedRelation")
+  deviceRegistrations    DeviceRegistration[]
+  notificationPreference NotificationPreference?
 }
 
 /// A member's report that a post breaks the rules. One per person per post, so
@@ -585,6 +592,63 @@ model Notification {
 
   @@index([recipientId])
   @@index([createdAt])
+}
+
+/// One phone registered to receive push, addressed by its Firebase
+/// Installation ID.
+///
+/// An FID rather than the older FCM registration token: Firebase is moving
+/// targeted sends onto FIDs, `getToken` is deprecated on the client, and the
+/// Flutter documentation is explicit that an app should not use both
+/// registration schemes at once.
+///
+/// An account may have several — a phone and a tablet — and one phone can be
+/// handed between accounts, so the FID is unique on its own: registering it
+/// again moves it to whoever is signed in now rather than leaving the previous
+/// account's notifications going to someone else's screen.
+model DeviceRegistration {
+  id         String         @id @default(uuid())
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId     String
+  fid        String         @unique
+  platform   DevicePlatform
+  /// Set every time the app registers, which is every cold start. FCM tells us
+  /// for certain when an installation is gone, by failing a send, and that is
+  /// what prunes the row; this is only here to make a stale one recognisable.
+  lastSeenAt DateTime       @default(now())
+  createdAt  DateTime       @default(now())
+
+  @@index([userId])
+}
+
+/// Which kinds of push an athlete is willing to be interrupted by.
+///
+/// A missing row means every default below, so a new account receives push
+/// without having to go and switch it on. The row is written the first time
+/// they change anything.
+///
+/// None of this touches the notifications tab: that is a list they choose to
+/// open, and it keeps filling up whatever is set here. These flags only decide
+/// whether the phone lights up.
+model NotificationPreference {
+  id     String @id @default(uuid())
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String @unique
+
+  /// The master switch, for someone who wants the app silent without turning
+  /// it off at the operating system.
+  pushEnabled Boolean @default(true)
+
+  likes       Boolean @default(true)
+  comments    Boolean @default(true)
+  follows     Boolean @default(true)
+  /// Trybe and Clique invitations both. Someone asking you to train is the
+  /// kind of thing push exists for, so it is one switch rather than two.
+  invites     Boolean @default(true)
+  messages    Boolean @default(true)
+  trybeEvents Boolean @default(true)
+
+  updatedAt DateTime @updatedAt
 }
 
 model UserGoal {

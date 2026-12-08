@@ -1,6 +1,8 @@
 const prisma = require('../config/prisma');
 const AppError = require('../utils/AppError');
 const { emitToClique, emitToUser } = require('../sockets');
+const { createNotification } = require('../utils/notify');
+const { isBlockedBetween } = require('../utils/blocks');
 
 const CLIQUE_INCLUDE = {
   creator: {
@@ -409,8 +411,15 @@ async function inviteToClique(req, res) {
     throw new AppError(400, 'You are already part of this session');
   }
 
+  // A block stops the invitation itself, not just the notification about it.
+  // Refused as "not found", the same way a Trybe invite does, so the answer
+  // does not tell the host they have been blocked.
+  //
+  // This endpoint had no block check at all: the people picker never offers a
+  // blocked athlete, so nothing in the app sent one, but the invitation would
+  // have been accepted and would have added them to the activity.
   const invitee = await prisma.user.findUnique({ where: { id: userId } });
-  if (!invitee) {
+  if (!invitee || (await isBlockedBetween(req.userId, userId))) {
     throw new AppError(404, 'User not found');
   }
 
@@ -433,26 +442,21 @@ async function inviteToClique(req, res) {
     update: {},
   });
 
-  const notification = await prisma.notification.create({
-    data: {
-      recipientId: userId,
-      actorId: req.userId,
-      type: 'CLIQUE_INVITE',
-      title: session.title,
-      body: `invited you to "${session.title}".`,
-      entityId: session.id,
-    },
-    include: {
-      actor: { select: { id: true, firstName: true, lastName: true, avatarUrl: true } },
-    },
+  // Through the shared helper, which is what gets the invitee a badge over the
+  // socket, a push on their phone, and the block check every other kind of
+  // notification already obeyed. This used to write the row by hand, which is
+  // why a Clique invite was the one invitation someone could still send to a
+  // person who had blocked them.
+  await createNotification({
+    recipientId: userId,
+    actorId: req.userId,
+    type: 'CLIQUE_INVITE',
+    title: session.title,
+    body: `invited you to "${session.title}".`,
+    entityId: session.id,
   });
 
-  const unreadCount = await prisma.notification.count({
-    where: { recipientId: userId, isRead: false },
-  });
-
-  // Live badge update for the invitee, plus a roster refresh for the lobby.
-  emitToUser(userId, 'notification:new', { notification, unreadCount });
+  // The lobby's roster, for anyone already watching it.
   await broadcastSession(session.id);
 
   res.status(201).json({ invited: true });

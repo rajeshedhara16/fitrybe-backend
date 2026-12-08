@@ -1,6 +1,7 @@
 const prisma = require('../config/prisma');
 const { emitToUser } = require('../sockets');
 const { isBlockedBetween } = require('./blocks');
+const push = require('../services/push');
 
 /**
  * Creates a notification and pushes it to the recipient's devices along with
@@ -28,6 +29,14 @@ async function createNotification(data) {
   });
 
   emitToUser(data.recipientId, 'notification:new', { notification, unreadCount });
+
+  // And on the phone itself, which is the only one of the three that reaches
+  // someone who does not currently have Fitrybe open. Deliberately not
+  // awaited: the notification is already stored and delivered to any open app,
+  // so a slow or unreachable FCM must not hold up the request that caused it.
+  push
+    .sendForNotification(notification, unreadCount)
+    .catch((err) => console.error(`[push] ${err.message}`));
 
   return notification;
 }

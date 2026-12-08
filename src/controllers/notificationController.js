@@ -1,6 +1,7 @@
 const prisma = require('../config/prisma');
 const AppError = require('../utils/AppError');
 const { blockedUserIds } = require('../utils/blocks');
+const push = require('../services/push');
 
 async function listNotifications(req, res) {
   const { unreadOnly, cursor, limit } = req.validatedQuery;
@@ -161,8 +162,84 @@ async function deleteNotification(req, res) {
   res.status(204).send();
 }
 
+/**
+ * Records the phone this request came from as somewhere to send push.
+ *
+ * Called on every cold start, not only the first, because an installation id
+ * changes whenever the app is reinstalled or restored to a new phone.
+ * Registering an existing one moves it to the signed-in account and refreshes
+ * `lastSeenAt`, which is what stops a shared or resold phone receiving the
+ * previous owner's notifications.
+ */
+async function registerDevice(req, res) {
+  const { fid, platform } = req.body;
+
+  const device = await prisma.deviceRegistration.upsert({
+    where: { fid },
+    create: { fid, platform, userId: req.userId },
+    update: { userId: req.userId, platform, lastSeenAt: new Date() },
+    select: { id: true, platform: true, createdAt: true },
+  });
+
+  // `pushConfigured` lets the app tell "nobody has switched this on" apart from
+  // "this build cannot do push", which are different things to show a person.
+  res.status(201).json({ device, pushConfigured: push.isEnabled() });
+}
+
+/**
+ * Forgets a phone, so signing out actually stops the notifications.
+ *
+ * Only the caller's own registrations, so knowing someone else's installation
+ * id is not enough to silence their phone. One that is already gone answers the
+ * same way: the caller wanted it gone and it is.
+ */
+async function unregisterDevice(req, res) {
+  await prisma.deviceRegistration.deleteMany({
+    where: { fid: req.body.fid, userId: req.userId },
+  });
+  res.json({ success: true });
+}
+
+/**
+ * The caller's push switches.
+ *
+ * An account that has never changed anything has no row, and gets the defaults
+ * rather than an empty object — the settings screen draws real toggles either
+ * way, and they have to start in the position the server will actually act on.
+ */
+async function getPreferences(req, res) {
+  const preferences = await push.preferencesFor(req.userId);
+  res.json({
+    preferences: visible(preferences),
+    // Push being unconfigured on the server is worth saying plainly, so the
+    // app can explain the silence instead of leaving someone to wonder why
+    // their switches do nothing.
+    pushConfigured: push.isEnabled(),
+  });
+}
+
+/** Changes some of them, leaving the rest alone. */
+async function updatePreferences(req, res) {
+  const updated = await prisma.notificationPreference.upsert({
+    where: { userId: req.userId },
+    create: { userId: req.userId, ...req.body },
+    update: req.body,
+  });
+  res.json({ preferences: visible(updated) });
+}
+
+/** Just the switches, without the row's id, owner and timestamp. */
+function visible(preferences) {
+  const { id, userId, updatedAt, ...switches } = preferences;
+  return switches;
+}
+
 module.exports = {
   listNotifications,
   markAsRead,
   deleteNotification,
+  registerDevice,
+  unregisterDevice,
+  getPreferences,
+  updatePreferences,
 };

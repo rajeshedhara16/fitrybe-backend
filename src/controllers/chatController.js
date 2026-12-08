@@ -3,6 +3,7 @@ const AppError = require('../utils/AppError');
 const { emitToConversation } = require('../sockets');
 const { deleteByUrls } = require('../services/storage');
 const { isBlockedBetween } = require('../utils/blocks');
+const push = require('../services/push');
 
 const BLOCKED_MESSAGE = "You can't message this person.";
 
@@ -294,7 +295,68 @@ async function sendMessage(req, res) {
   // room that was not written to the database first.
   emitToConversation(conversationId, 'chat:message', { message });
 
+  // And on the phones of everyone who does not have it open. Deliberately not
+  // awaited, for the same reason the notification helper does not: the message
+  // is stored and delivered, and a slow FCM must not hold up the send.
+  pushMessage(message, conversationId, req.userId).catch((err) =>
+    console.error(`[push] chat message: ${err.message}`)
+  );
+
   res.status(201).json({ message });
+}
+
+/**
+ * Tells the rest of the conversation about a new message.
+ *
+ * Unlike every other notification in the app this writes no notification row.
+ * A chat already keeps its own unread state per conversation, and a hundred
+ * messages would otherwise bury every like and invite in the notifications
+ * tab. So the push is the whole notification, and the collapse key means a
+ * burst of them replaces itself on the lock screen instead of stacking up.
+ */
+async function pushMessage(message, conversationId, senderId) {
+  if (!push.isEnabled()) return;
+
+  const conversation = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    select: {
+      name: true,
+      type: true,
+      members: {
+        where: { userId: { not: senderId } },
+        select: { userId: true },
+      },
+    },
+  });
+  if (!conversation) return;
+
+  const sender = message.sender || {};
+  const senderName =
+    [sender.firstName, sender.lastName].filter(Boolean).join(' ').trim() || 'Someone';
+
+  // In a group the sender's name alone does not say where it was said.
+  const title =
+    conversation.type === 'DIRECT' || !conversation.name
+      ? senderName
+      : `${senderName} · ${conversation.name}`;
+
+  const body = (message.text || '').trim() || 'Sent a photo';
+
+  await Promise.all(
+    conversation.members.map(async ({ userId }) => {
+      // A direct message between blocked people never gets this far, but a
+      // group or Trybe chat carries on for everyone else — so the person who
+      // blocked the sender still has to be left out of it.
+      if (await isBlockedBetween(senderId, userId)) return;
+      await push.sendToUser(userId, {
+        type: 'MESSAGE',
+        title,
+        body,
+        data: { entityId: conversationId },
+        collapseKey: `chat:${conversationId}`,
+      });
+    })
+  );
 }
 
 async function markRead(req, res) {

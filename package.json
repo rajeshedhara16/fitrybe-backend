@@ -18,7 +18,8 @@
     "prisma:studio": "prisma studio",
     "seed": "node prisma/seed.js",
     "verify:r2": "node scripts/verify_r2.js",
-    "verify:mail": "node scripts/verify_mail.js"
+    "verify:mail": "node scripts/verify_mail.js",
+    "verify:push": "node scripts/verify_push.js"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
@@ -32,6 +33,7 @@
     "express": "^4.21.2",
     "express-async-errors": "^3.1.1",
     "express-rate-limit": "^7.5.0",
+    "firebase-admin": "^14.5.1",
     "google-auth-library": "^11.0.2",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",

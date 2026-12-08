@@ -114,6 +114,67 @@ if (!r2.enabled && nodeEnv === 'production') {
   );
 }
 
+// Push notifications, through Firebase Cloud Messaging. FCM reaches Android
+// directly and iOS by way of APNs, so one credential covers both stores.
+//
+// Two ways to supply the service account, because hosts differ in how happily
+// they hold a multi-line value:
+//
+//   FIREBASE_SERVICE_ACCOUNT  the downloaded JSON, raw or base64-encoded
+//   FIREBASE_PROJECT_ID + FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY
+//
+// The private key either way is a real secret. As with APPLE_PRIVATE_KEY, it
+// is kept on one line in the environment with its newlines escaped, and put
+// back together here.
+const push = { projectId: '', clientEmail: '', privateKey: '' };
+
+function parseServiceAccount(raw) {
+  if (!raw) return null;
+  const text = raw.trim().startsWith('{')
+    ? raw
+    : Buffer.from(raw, 'base64').toString('utf8');
+  const parsed = JSON.parse(text);
+  return {
+    projectId: parsed.project_id || parsed.projectId || '',
+    clientEmail: parsed.client_email || parsed.clientEmail || '',
+    privateKey: (parsed.private_key || parsed.privateKey || '').replace(/\\n/g, '\n'),
+  };
+}
+
+try {
+  const fromJson = parseServiceAccount(process.env.FIREBASE_SERVICE_ACCOUNT);
+  if (fromJson) Object.assign(push, fromJson);
+} catch (err) {
+  // Unparseable credentials are a misconfiguration worth naming, not a reason
+  // to refuse to boot: the rest of the API is unaffected and push simply stays
+  // off, the same as a missing bucket or an unset mail key.
+  console.error(
+    '[fitrybe] FIREBASE_SERVICE_ACCOUNT could not be read as JSON or base64 ' +
+      `JSON, so push is disabled: ${err.message}`
+  );
+}
+
+// The three-variable form wins, so a host can override one field of a stored
+// service account without re-pasting the whole thing.
+if (process.env.FIREBASE_PROJECT_ID) push.projectId = process.env.FIREBASE_PROJECT_ID;
+if (process.env.FIREBASE_CLIENT_EMAIL) push.clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+if (process.env.FIREBASE_PRIVATE_KEY) {
+  push.privateKey = process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n');
+}
+
+push.enabled = Boolean(push.projectId && push.clientEmail && push.privateKey);
+
+// Unset means notifications still arrive in the app and over the socket; they
+// just never light up a locked phone. Not fatal, for the same reason storage
+// and mail are not.
+if (!push.enabled && nodeEnv === 'production') {
+  console.error(
+    '[fitrybe] Push notifications are NOT configured — notifications will ' +
+      'only appear inside the app. Set FIREBASE_SERVICE_ACCOUNT, or ' +
+      'FIREBASE_PROJECT_ID/FIREBASE_CLIENT_EMAIL/FIREBASE_PRIVATE_KEY.'
+  );
+}
+
 // Outgoing email, used by password reset. Two ways in, tried in this order.
 //
 // Both RESEND_API_KEY and SMTP_PASS are real secrets, unlike the OAuth client
@@ -167,4 +228,5 @@ module.exports = {
   google,
   apple,
   mail,
+  push,
 };
