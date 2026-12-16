@@ -72,19 +72,37 @@ async function main() {
   ok(`Private key: PEM block, ${key.length} characters`);
 
   console.log('\nCredentials');
-  // Minting an access token is the first thing a real send does, so it fails
-  // here for the same reasons and says so more clearly.
+  // Deliberately the sender's own initialiser, not a copy of it. When this
+  // script built its own credential, a sender that could not start at all
+  // still reached the next check, and the failure was reported as Google's.
+  const fcm = push.messaging();
+  if (!fcm) {
+    bad(
+      'The sender could not start with these credentials',
+      'The line above beginning [push] says why. A message about a property ' +
+        'of undefined is a fault in the code, not in your credentials.'
+    );
+    process.exitCode = 1;
+    return;
+  }
+  ok('The sender started');
+
+  // Only now ask Google, so a local fault and a rejected key cannot be
+  // confused for one another. Built through the documented entry point rather
+  // than reached out of the app object, whose shape is internal.
   try {
-    const admin = require('firebase-admin');
-    const credential = admin.credential.cert({
+    const { cert } = require('firebase-admin/app');
+    const token = await cert({
       projectId: env.push.projectId,
       clientEmail: env.push.clientEmail,
       privateKey: env.push.privateKey,
-    });
-    const token = await credential.getAccessToken();
+    }).getAccessToken();
     ok(`Google accepted the service account (token expires in ${token.expires_in}s)`);
   } catch (err) {
-    bad(`Google rejected the service account: ${err.message}`, 'Check the project and key match, and that the key has not been revoked.');
+    bad(
+      `Google rejected the service account: ${err.message}`,
+      'Check the project and key match, and that the key has not been revoked.'
+    );
     process.exitCode = 1;
     return;
   }

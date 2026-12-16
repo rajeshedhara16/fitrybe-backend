@@ -1,4 +1,8 @@
-const admin = require('firebase-admin');
+// firebase-admin v13 dropped the namespaced API from the package root, so
+// `admin.credential.cert` and `admin.messaging` are both undefined there now.
+// These sub-path entry points are the supported form.
+const { initializeApp, cert } = require('firebase-admin/app');
+const { getMessaging } = require('firebase-admin/messaging');
 const prisma = require('../config/prisma');
 const env = require('../config/env');
 
@@ -63,8 +67,8 @@ function messaging() {
   if (!isEnabled()) return null;
   if (!app) {
     try {
-      app = admin.initializeApp({
-        credential: admin.credential.cert({
+      app = initializeApp({
+        credential: cert({
           projectId: env.push.projectId,
           clientEmail: env.push.clientEmail,
           privateKey: env.push.privateKey,
@@ -78,7 +82,7 @@ function messaging() {
       return null;
     }
   }
-  return admin.messaging(app);
+  return getMessaging(app);
 }
 
 /** This athlete's switches, falling back to the defaults when they have none. */
@@ -254,6 +258,9 @@ async function sendForNotification(notification, unreadCount) {
 }
 
 module.exports = {
+  // Exported so verify_push.js can check the real initialiser rather than a
+  // copy of it. A copy is how a broken sender once passed verification.
+  messaging,
   sendToUser,
   sendForNotification,
   pushForNotification,
