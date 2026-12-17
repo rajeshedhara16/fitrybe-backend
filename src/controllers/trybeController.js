@@ -1,6 +1,7 @@
 const prisma = require('../config/prisma');
 const AppError = require('../utils/AppError');
 const { deleteByUrls } = require('../services/storage');
+const { chatMediaFor, deleteChatMedia } = require('../services/chatMedia');
 const { createNotification } = require('../utils/notify');
 const { postVisibilityFilter } = require('../utils/visibility');
 const { serializePost, POST_INCLUDE } = require('./postController');
@@ -250,6 +251,9 @@ async function deleteTrybe(req, res) {
   const ctx = await loadTrybe(req.params.trybeId, req.userId);
   requireRole(ctx, ['CREATOR'], 'Only the creator can delete this Trybe');
 
+  // The chat goes with the Trybe, so its photos are read while it still exists.
+  const chatMedia = await chatMediaFor({ conversation: { trybeId: ctx.trybe.id } });
+
   await prisma.$transaction([
     // Invites and event notices would otherwise point at nothing.
     prisma.notification.deleteMany({
@@ -258,6 +262,7 @@ async function deleteTrybe(req, res) {
     prisma.trybe.delete({ where: { id: ctx.trybe.id } }),
   ]);
   await deleteByUrls(ctx.trybe.imageUrl);
+  await deleteChatMedia(chatMedia);
   res.status(204).send();
 }
 

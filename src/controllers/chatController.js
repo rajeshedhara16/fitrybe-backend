@@ -1,7 +1,7 @@
 const prisma = require('../config/prisma');
 const AppError = require('../utils/AppError');
 const { emitToConversation } = require('../sockets');
-const { deleteByUrls } = require('../services/storage');
+const { deleteChatMedia } = require('../services/chatMedia');
 const { isBlockedBetween } = require('../utils/blocks');
 const push = require('../services/push');
 
@@ -399,8 +399,7 @@ async function deleteMessage(req, res) {
 
   await prisma.message.delete({ where: { id: messageId } });
 
-  // Nothing points at the attachment any more.
-  await deleteByUrls(message.mediaUrl);
+  await deleteChatMedia([message.mediaUrl]);
 
   emitToConversation(conversationId, 'chat:message_deleted', {
     conversationId,

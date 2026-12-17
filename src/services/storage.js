@@ -108,6 +108,22 @@ async function putObject(key, body, contentType) {
   return publicUrlFor(key);
 }
 
+/** Folders whose images are stored with a smaller copy beside them. */
+const WITH_THUMBNAIL = /^(avatars|trybes|posts)\/(.+)\.webp$/;
+
+/** DeleteObjects refuses more keys than this in one call. */
+const MAX_KEYS_PER_DELETE = 1000;
+
+/**
+ * An object's key, and its thumbnail's where it may have one. No row records
+ * the thumbnail, so this is the only place it can be remembered. Asking to
+ * delete one that was never made is harmless.
+ */
+function withThumbnail(key) {
+  const match = WITH_THUMBNAIL.exec(key);
+  return match ? [key, `${match[1]}/${match[2]}-thumb.webp`] : [key];
+}
+
 /**
  * Best-effort removal of stored objects, given the URLs held in the database.
  * Cleanup must never fail the request that triggered it: an orphaned object
@@ -115,29 +131,39 @@ async function putObject(key, body, contentType) {
  * removing their own post.
  */
 async function deleteByUrls(urls) {
-  const keys = (Array.isArray(urls) ? urls : [urls])
-    .map(keyFromUrl)
-    .filter(Boolean);
-  if (keys.length === 0) return;
+  const keys = [
+    ...new Set(
+      (Array.isArray(urls) ? urls : [urls])
+        .map(keyFromUrl)
+        .filter(Boolean)
+        .flatMap(withThumbnail)
+    ),
+  ];
 
-  try {
-    if (env.r2.enabled) {
-      // DeleteObjects caps at 1000 keys per call; a post holds at most six.
-      await s3().send(
-        new DeleteObjectsCommand({
-          Bucket: env.r2.bucket,
-          Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
-        })
-      );
-    } else {
-      await Promise.all(
-        keys.map((key) =>
-          fs.unlink(path.join(LOCAL_ROOT, key)).catch(() => {})
-        )
-      );
+  // A whole account can hold thousands of files. Each batch stands alone, so one
+  // that fails does not leave the rest behind.
+  for (let i = 0; i < keys.length; i += MAX_KEYS_PER_DELETE) {
+    const batch = keys.slice(i, i + MAX_KEYS_PER_DELETE);
+    try {
+      if (env.r2.enabled) {
+        const { Errors: failed } = await s3().send(
+          new DeleteObjectsCommand({
+            Bucket: env.r2.bucket,
+            Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+          })
+        );
+        // Keys refused one by one come back in a response that says 200.
+        if (failed?.length) console.error('Media cleanup refused for', failed);
+      } else {
+        await Promise.all(
+          batch.map((key) =>
+            fs.unlink(path.join(LOCAL_ROOT, key)).catch(() => {})
+          )
+        );
+      }
+    } catch (err) {
+      console.error('Media cleanup failed for', batch, err);
     }
-  } catch (err) {
-    console.error('Media cleanup failed for', keys, err);
   }
 }
 

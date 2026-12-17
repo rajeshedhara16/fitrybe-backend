@@ -2,6 +2,7 @@ const prisma = require('../config/prisma');
 const AppError = require('../utils/AppError');
 const { serializeUser } = require('../utils/serializers');
 const { deleteByUrls } = require('../services/storage');
+const { chatMediaFor, deleteChatMedia } = require('../services/chatMedia');
 const { createNotification } = require('../utils/notify');
 const bcrypt = require('bcryptjs');
 const appleTokens = require('../services/appleTokens');
@@ -298,15 +299,27 @@ async function deleteMe(req, res) {
     await appleTokens.revokeToken(identity.providerRefreshToken);
   }
 
-  // Read while the rows still exist. Post images are the bulk of it.
-  const posts = await prisma.post.findMany({
-    where: { authorId: user.id },
-    select: { imageUrls: true },
-  });
+  // Read while the rows still exist. The Trybes this person created go with the
+  // account, and each takes its picture and its whole chat along, so photos that
+  // other members sent there would be left behind too.
+  const [posts, trybes, chatMedia] = await Promise.all([
+    prisma.post.findMany({
+      where: { authorId: user.id },
+      select: { imageUrls: true },
+    }),
+    prisma.trybe.findMany({
+      where: { creatorId: user.id },
+      select: { imageUrl: true },
+    }),
+    chatMediaFor({
+      OR: [{ senderId: user.id }, { conversation: { trybe: { creatorId: user.id } } }],
+    }),
+  ]);
   const media = [
     user.avatarUrl,
     user.bannerUrl,
     ...posts.flatMap((p) => p.imageUrls),
+    ...trybes.map((t) => t.imageUrl),
   ].filter(Boolean);
 
   await prisma.user.delete({ where: { id: user.id } });
@@ -314,6 +327,7 @@ async function deleteMe(req, res) {
   // After the row, never before: an orphaned file is untidy, but a deleted file
   // still referenced by a live account is a broken profile.
   await deleteByUrls(media);
+  await deleteChatMedia(chatMedia);
 
   res.status(204).send();
 }
