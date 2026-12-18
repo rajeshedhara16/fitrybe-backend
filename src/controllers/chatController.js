@@ -1,6 +1,6 @@
 const prisma = require('../config/prisma');
 const AppError = require('../utils/AppError');
-const { emitToConversation } = require('../sockets');
+const { emitToConversation, emitToUser } = require('../sockets');
 const { deleteChatMedia } = require('../services/chatMedia');
 const { isBlockedBetween } = require('../utils/blocks');
 const push = require('../services/push');
@@ -22,6 +22,47 @@ const REPLY_INCLUDE = {
     sender: SENDER_SELECT,
   },
 };
+
+/**
+ * How many messages in each of an athlete's conversations they have not read:
+ * anything someone else sent after they last opened the thread. Someone who has
+ * never opened it counts from when they joined, so being added to a busy Trybe
+ * chat does not arrive as hundreds of unread messages.
+ *
+ * One grouped query for every conversation at once, rather than a count per
+ * thread. Returns a map of conversation id to count, holding only the threads
+ * with something unread.
+ */
+async function unreadByConversation(userId) {
+  const rows = await prisma.$queryRaw`
+    SELECT m."conversationId" AS "conversationId", COUNT(*)::int AS "unread"
+    FROM "Message" m
+    JOIN "ConversationMember" cm
+      ON cm."conversationId" = m."conversationId" AND cm."userId" = ${userId}
+    WHERE m."senderId" <> ${userId}
+      AND m."createdAt" > COALESCE(cm."lastReadAt", cm."joinedAt")
+    GROUP BY m."conversationId"
+  `;
+  return new Map(rows.map((r) => [r.conversationId, Number(r.unread)]));
+}
+
+/** The figures behind the badge on the messages icon. */
+async function getUnreadCount(req, res) {
+  const unread = await unreadByConversation(req.userId);
+  let messages = 0;
+  for (const count of unread.values()) messages += count;
+  res.json({ unreadConversations: unread.size, unreadMessages: messages });
+}
+
+/**
+ * Tells an athlete's open apps their unread total may have changed, so the
+ * badge can be re-read rather than polled for. Carries no count: each device
+ * asks for its own, which keeps this one event correct for every case that
+ * fires it.
+ */
+function signalUnreadChanged(userId, conversationId) {
+  emitToUser(userId, 'chat:unread_changed', { conversationId });
+}
 
 async function listConversations(req, res) {
   const conversations = await prisma.conversation.findMany({
@@ -51,6 +92,8 @@ async function listConversations(req, res) {
       },
     },
   });
+
+  const unread = await unreadByConversation(req.userId);
 
   const formatted = conversations.map((c) => {
     const lastMessage = c.messages[0] || null;
@@ -85,6 +128,8 @@ async function listConversations(req, res) {
         : null,
       updatedAt: c.updatedAt,
       membersCount: c.members.length,
+      // The inbox already renders this; it was never sent until now.
+      unreadCount: unread.get(c.id) || 0,
     };
   });
 
@@ -289,6 +334,12 @@ async function sendMessage(req, res) {
     data: { updatedAt: new Date() },
   });
 
+  // Replying means having read everything before it.
+  await prisma.conversationMember.update({
+    where: { id: membership.id },
+    data: { lastReadAt: message.createdAt },
+  });
+
   // Fan the stored message out to everyone in the room. Broadcasting from
   // here — rather than letting the sender emit its own copy — means listeners
   // receive the persisted record, attachments included, and nothing reaches a
@@ -301,6 +352,15 @@ async function sendMessage(req, res) {
   pushMessage(message, conversationId, req.userId).catch((err) =>
     console.error(`[push] chat message: ${err.message}`)
   );
+
+  // Everyone else's messages badge. Not awaited, like the push.
+  prisma.conversationMember
+    .findMany({
+      where: { conversationId, userId: { not: req.userId } },
+      select: { userId: true },
+    })
+    .then((members) => members.forEach((m) => signalUnreadChanged(m.userId, conversationId)))
+    .catch((err) => console.error(`[chat] unread signal: ${err.message}`));
 
   res.status(201).json({ message });
 }
@@ -340,7 +400,7 @@ async function pushMessage(message, conversationId, senderId) {
       ? senderName
       : `${senderName} · ${conversation.name}`;
 
-  const body = (message.text || '').trim() || 'Sent a photo';
+  const body = (message.text || '').trim() || 'Sent a photo.';
 
   await Promise.all(
     conversation.members.map(async ({ userId }) => {
@@ -354,6 +414,8 @@ async function pushMessage(message, conversationId, senderId) {
         body,
         data: { entityId: conversationId },
         collapseKey: `chat:${conversationId}`,
+        // Reply and Mark as read.
+        category: push.ACTION_CATEGORIES.MESSAGE,
       });
     })
   );
@@ -367,6 +429,8 @@ async function markRead(req, res) {
     data: { lastReadAt: new Date() },
   });
 
+  // Reading on one phone clears the badge on the others too.
+  signalUnreadChanged(req.userId, conversationId);
   res.json({ read: true });
 }
 
@@ -416,4 +480,6 @@ module.exports = {
   sendMessage,
   deleteMessage,
   markRead,
+  getUnreadCount,
+  unreadByConversation,
 };

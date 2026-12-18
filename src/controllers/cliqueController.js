@@ -1,5 +1,6 @@
 const prisma = require('../config/prisma');
 const AppError = require('../utils/AppError');
+const { sweepIfDue } = require('../services/cliqueExpiry');
 const { emitToClique, emitToUser } = require('../sockets');
 const { createNotification } = require('../utils/notify');
 const { isBlockedBetween } = require('../utils/blocks');
@@ -97,6 +98,9 @@ async function createClique(req, res) {
  */
 async function listCliques(req, res) {
   const { status, cursor, limit } = req.validatedQuery;
+  // Abandoned sessions are settled before they are listed, so yesterday's
+  // never-finished run does not show as live.
+  await sweepIfDue();
 
   const sessions = await prisma.cliqueSession.findMany({
     take: limit,
@@ -119,6 +123,7 @@ async function listCliques(req, res) {
 
 /** Loads a session the caller is part of; outsiders get a 403. */
 async function getClique(req, res) {
+  await sweepIfDue();
   const session = await prisma.cliqueSession.findUnique({
     where: { id: req.params.sessionId },
     include: CLIQUE_INCLUDE,
@@ -162,6 +167,11 @@ async function joinClique(req, res) {
 
   if (!existing && session.creatorId !== req.userId) {
     throw new AppError(403, 'You need an invite to join this activity');
+  }
+  // Someone who has already finished their leg stays finished. Joining again
+  // used to move them back to ACTIVE, which reopened a leg they had saved.
+  if (existing && existing.status === 'COMPLETED') {
+    return res.json({ joined: true, alreadyFinished: true });
   }
 
   // A late joiner goes straight to ACTIVE so they appear on the leaderboard.
@@ -279,15 +289,22 @@ async function finishParticipation(req, res) {
   // running. A goal belongs to the whole squad, so the first athlete to reach
   // it ends the activity for everyone; each of them still saves their own
   // workout with their own figures.
-  const stillRunning = await prisma.cliqueParticipant.count({
-    where: { sessionId: session.id, status: 'ACTIVE' },
+  //
+  // One conditional statement rather than a count followed by an update. With
+  // the count, two athletes finishing at the same moment could each see the
+  // other still running, and neither would close the session. Here whichever
+  // statement runs second sees both finished, and the LIVE condition stops the
+  // two from closing it twice.
+  const { count: closedNow } = await prisma.cliqueSession.updateMany({
+    where: {
+      id: session.id,
+      status: 'LIVE',
+      ...(endSession ? {} : { participants: { none: { status: 'ACTIVE' } } }),
+    },
+    data: { status: 'COMPLETED', endedAt: session.endedAt || new Date() },
   });
   let closed = false;
-  if ((endSession || stillRunning === 0) && session.status === 'LIVE') {
-    await prisma.cliqueSession.update({
-      where: { id: session.id },
-      data: { status: 'COMPLETED', endedAt: session.endedAt || new Date() },
-    });
+  if (closedNow) {
     emitToClique(session.id, 'clique:status_updated', {
       sessionId: session.id,
       status: 'COMPLETED',

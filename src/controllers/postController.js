@@ -1,5 +1,18 @@
 const prisma = require('../config/prisma');
 const AppError = require('../utils/AppError');
+
+/**
+ * The start of a comment, for quoting in a notification. Cut at a word where
+ * one is near the limit, and marked with an ellipsis so it does not read as the
+ * whole comment. It used to stop at exactly forty characters, mid-word.
+ */
+function excerpt(text, limit = 60) {
+  const flat = String(text || '').replace(/\s+/g, ' ').trim();
+  if (flat.length <= limit) return flat;
+  const cut = flat.slice(0, limit);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > limit * 0.6 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
 const { deleteByUrls } = require('../services/storage');
 const { createNotification } = require('../utils/notify');
 const { postVisibilityFilter } = require('../utils/visibility');
@@ -328,7 +341,7 @@ async function createComment(req, res) {
       actorId: req.userId,
       type: 'COMMENT',
       title: parent ? 'New Reply' : 'New Comment',
-      body: `${parent ? 'replied' : 'commented'}: "${req.body.text.substring(0, 40)}"`,
+      body: `${parent ? 'replied' : 'commented'}: "${excerpt(req.body.text)}"`,
       entityId: post.id,
       // The new comment itself, so the notification opens straight onto it.
       commentId: comment.id,

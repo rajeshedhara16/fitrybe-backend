@@ -178,8 +178,12 @@ async function main() {
   } else {
     bad(
       'Nothing was delivered',
-      'A registration FCM rejected has been pruned, so re-launch the app to ' +
-        'register again. Any other reason is printed above with its FCM error code.'
+      'Read the FCM error code printed above. messaging/third-party-auth-error ' +
+        'means Apple refused the APNs key uploaded to Firebase (wrong Key ID or ' +
+        'Team ID, a revoked key, or a key limited to Sandbox while TestFlight and ' +
+        'the App Store use Production); the phone stays registered, so fix the ' +
+        'key and run this again. registration-token-not-registered means the ' +
+        'registration was dead and has been removed: re-open the app to register again.'
     );
     process.exitCode = 1;
   }

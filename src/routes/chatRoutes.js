@@ -15,6 +15,7 @@ const {
   sendMessage,
   deleteMessage,
   markRead,
+  getUnreadCount,
 } = require('../controllers/chatController');
 
 const router = express.Router();
@@ -31,6 +32,7 @@ router.post('/upload', ...uploadChatImage.single('image'), (req, res) => {
   res.status(201).json({ url: uploaded.url });
 });
 
+router.get('/unread', getUnreadCount);
 router.get('/conversations', listConversations);
 router.post('/conversations', validate({ body: createConversationSchema }), createConversation);
 router.get(
