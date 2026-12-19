@@ -118,7 +118,7 @@ function initSocketServer(httpServer) {
     });
 
     socket.on('clique:telemetry', (data) => {
-      // data: { sessionId, lat, lng, distance, pace, calories }
+      // data: { sessionId, lat, lng, distance, pace, calories, duration }
       const sessionId = data && data.sessionId;
       if (!socket.data.cliques.has(sessionId)) return;
       socket.to(`clique:${sessionId}`).emit('clique:telemetry_update', {
@@ -128,6 +128,7 @@ function initSocketServer(httpServer) {
         distance: data.distance,
         pace: data.pace,
         calories: data.calories,
+        duration: data.duration,
         timestamp: new Date(),
       });
 
@@ -169,6 +170,10 @@ function persistTelemetry(socket, sessionId, data) {
         currentDistance: num(data.distance),
         currentPace: num(data.pace),
         currentCalories: num(data.calories),
+        // Whole seconds: the column is an integer, and a time goal's
+        // progress on the Clique cards is read from it.
+        currentDuration:
+          num(data.duration) === undefined ? undefined : Math.round(data.duration),
       },
     })
     // A dropped telemetry write must never take the socket down; the next

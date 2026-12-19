@@ -203,7 +203,7 @@ async function importActivities(req, res) {
 }
 
 async function listActivities(req, res) {
-  const { userId, type, source, cursor, limit } = req.validatedQuery;
+  const { userId, type, source, cliqueSessionId, cursor, limit } = req.validatedQuery;
 
   // Asking for no one in particular means asking for yourself. This used to
   // fall through to every athlete's public activities, so the recorder's
@@ -222,6 +222,7 @@ async function listActivities(req, res) {
     ...(isSelf ? {} : ACTIVITIES_VISIBLE_TO_OTHERS),
     ...(type ? { type } : {}),
     ...(source ? { source } : {}),
+    ...(cliqueSessionId ? { cliqueSessionId } : {}),
   };
 
   const activities = await prisma.activity.findMany({
@@ -233,6 +234,9 @@ async function listActivities(req, res) {
       user: {
         select: { id: true, firstName: true, lastName: true, avatarUrl: true },
       },
+      // Whether it has been posted, so a finished Clique shows "Shared to
+      // feed" rather than offering to post the same workout twice.
+      ...(cliqueSessionId ? { _count: { select: { posts: true } } } : {}),
     },
   });
 

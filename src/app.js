@@ -68,6 +68,8 @@ app.use(
     limit: 300,
     standardHeaders: true,
     legacyHeaders: false,
+    // JSON like every other error, so the app can show it as a sentence.
+    message: { error: 'Too many requests. Wait a few minutes and try again.' },
   })
 );
 

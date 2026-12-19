@@ -53,6 +53,9 @@ const listActivitiesQuerySchema = z.object({
   type: z.string().trim().optional(),
   // Narrows to where workouts were recorded; absent returns both.
   source: z.enum(['RECORDED', 'CLIQUE', 'HEALTH']).optional(),
+  // The workout saved for one Clique session, so its screen can offer to
+  // share it however long after the session it is reopened.
+  cliqueSessionId: z.string().uuid().optional(),
   cursor: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
