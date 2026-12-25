@@ -20,6 +20,11 @@ const logActivitySchema = z.object({
   // Set only by the clique screen. Marks the workout as recorded in that
   // session, which keeps it out of the solo recorder's history.
   cliqueSessionId: z.string().uuid().optional(),
+  // The phone's own id for the workout, so sending it again after a lost
+  // answer finds the copy already saved.
+  clientId: z.string().uuid().optional(),
+  // Average beats per minute, when a watch measured it during the workout.
+  avgHeartRate: z.number().int().min(25).max(250).optional(),
 });
 
 /**

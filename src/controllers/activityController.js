@@ -7,6 +7,13 @@ const {
 } = require('../utils/visibility');
 const { isBlockedBetween } = require('../utils/blocks');
 const { refreshAfterActivity } = require('../services/challenges');
+const { workoutTimes, workoutSpan, sameWorkout, LONGEST_WORKOUT_MS } = require('../utils/workoutTimes');
+
+const ACTIVITY_OWNER = {
+  user: {
+    select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+  },
+};
 
 async function logActivity(req, res) {
   const {
@@ -24,7 +31,23 @@ async function logActivity(req, res) {
     isPublic,
     createPost = false,
     cliqueSessionId,
+    clientId,
+    avgHeartRate,
   } = req.body;
+
+  // The phone keeps a workout until it hears that it arrived, so one whose
+  // answer was lost on the way is sent again. The second copy is answered with
+  // the first rather than filed twice.
+  const externalId = clientId ? `app:${clientId}` : null;
+  const alreadySaved = () =>
+    prisma.activity.findUnique({
+      where: { userId_externalId: { userId: req.userId, externalId } },
+      include: ACTIVITY_OWNER,
+    });
+  if (externalId) {
+    const existing = await alreadySaved();
+    if (existing) return res.json({ activity: existing });
+  }
 
   // A clique workout has to belong to a session its athlete is actually in,
   // or anyone could file workouts under someone else's clique.
@@ -64,30 +87,39 @@ async function logActivity(req, res) {
     computedPace = parseFloat((durationMins / distanceKm).toFixed(2));
   }
 
-  const activity = await prisma.activity.create({
-    data: {
-      userId: req.userId,
-      title,
-      type,
-      duration,
-      distance,
-      calories,
-      avgPace: computedPace,
-      maxSpeed,
-      elevationGain,
-      routeData,
-      startTime: startTime || new Date(),
-      endTime,
-      isPublic: visible,
-      source: cliqueSessionId ? 'CLIQUE' : 'RECORDED',
-      cliqueSessionId: cliqueSessionId || null,
-    },
-    include: {
-      user: {
-        select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+  const times = workoutTimes({ startTime, endTime, duration });
+
+  let activity;
+  try {
+    activity = await prisma.activity.create({
+      data: {
+        userId: req.userId,
+        title,
+        type,
+        duration,
+        distance,
+        calories,
+        avgPace: computedPace,
+        avgHeartRate,
+        maxSpeed,
+        elevationGain,
+        routeData,
+        ...times,
+        isPublic: visible,
+        source: cliqueSessionId ? 'CLIQUE' : 'RECORDED',
+        cliqueSessionId: cliqueSessionId || null,
+        externalId,
       },
-    },
-  });
+      include: ACTIVITY_OWNER,
+    });
+  } catch (err) {
+    // Two copies of the same upload arriving together: the other one won.
+    const existing = externalId && err.code === 'P2002' ? await alreadySaved() : null;
+    if (!existing) throw err;
+    return res.json({ activity: existing });
+  }
+
+  await replaceWatchCopy(req.userId, activity);
 
   await refreshAfterActivity(req.userId);
 
@@ -114,17 +146,46 @@ async function logActivity(req, res) {
   res.status(201).json({ activity });
 }
 
-/** How close two workouts must start to be treated as the same session. */
-const DUPLICATE_WINDOW_MS = 5 * 60 * 1000;
+/**
+ * Drops the watch's copy of a workout that has just been saved from the app.
+ *
+ * The import refuses a workout the app already recorded, but the watch often
+ * gets there first: its copy is brought in when the app is opened to press
+ * Stop. The app's version is kept, since it has the route, and any post about
+ * the watch's copy moves over to it.
+ */
+async function replaceWatchCopy(userId, activity) {
+  const span = workoutSpan(activity);
+  const imported = await prisma.activity.findMany({
+    where: {
+      userId,
+      source: 'HEALTH',
+      startTime: {
+        gte: new Date(span.start - LONGEST_WORKOUT_MS),
+        lte: new Date(span.end),
+      },
+    },
+    select: { id: true, startTime: true, endTime: true, duration: true },
+  });
+  const copies = imported.filter((a) => sameWorkout(workoutSpan(a), span)).map((a) => a.id);
+  if (copies.length === 0) return;
+  await prisma.$transaction([
+    prisma.post.updateMany({
+      where: { activityId: { in: copies } },
+      data: { activityId: activity.id },
+    }),
+    prisma.activity.deleteMany({ where: { id: { in: copies } } }),
+  ]);
+}
 
 /**
  * Files workouts read out of Apple Health or Health Connect.
  *
  * Two kinds of duplicate are refused. The same health-store workout arriving
  * twice is caught by `externalId`. A run recorded in Fitrybe that the watch
- * also wrote to the health store is caught by its start time: the two are
- * minutes apart at most, so anything that close to an app-recorded workout is
- * left alone rather than counted again.
+ * also wrote to the health store is caught by its times: one that starts
+ * within minutes of an app-recorded workout, or mostly overlaps it, is left
+ * alone rather than counted again.
  *
  * An imported workout is filed under the time it happened, not the time it was
  * imported, so a Saturday run synced on Monday still lands on Saturday for
@@ -150,22 +211,21 @@ async function importActivities(req, res) {
       where: {
         userId: req.userId,
         source: { in: ['RECORDED', 'CLIQUE'] },
-        startTime: { gte: new Date(earliest.getTime() - DUPLICATE_WINDOW_MS) },
+        startTime: { gte: new Date(earliest.getTime() - LONGEST_WORKOUT_MS) },
       },
-      select: { startTime: true },
+      select: { startTime: true, endTime: true, duration: true },
     }),
   ]);
 
   const seen = new Set(alreadyImported.map((a) => a.externalId));
-  const recordedStarts = recorded.map((a) => a.startTime.getTime());
+  const recordedSpans = recorded.map(workoutSpan);
   const rows = [];
   let duplicates = 0;
 
   for (const a of activities) {
     const start = a.startTime.getTime();
-    const clashesWithRecorded = recordedStarts.some(
-      (t) => Math.abs(t - start) <= DUPLICATE_WINDOW_MS
-    );
+    const span = workoutSpan(a);
+    const clashesWithRecorded = recordedSpans.some((r) => sameWorkout(r, span));
     if (seen.has(a.externalId) || clashesWithRecorded) {
       duplicates++;
       continue;
@@ -234,10 +294,11 @@ async function listActivities(req, res) {
     ...(cursor && { skip: 1, cursor: { id: cursor } }),
     where: whereClause,
     orderBy: { createdAt: 'desc' },
+    // Thousands of points for a long run, and a list draws none of them. The
+    // full trace comes with the single workout.
+    omit: { routeData: true },
     include: {
-      user: {
-        select: { id: true, firstName: true, lastName: true, avatarUrl: true },
-      },
+      ...ACTIVITY_OWNER,
       // Whether it has been posted, so a finished Clique shows "Shared to
       // feed" rather than offering to post the same workout twice.
       ...(cliqueSessionId ? { _count: { select: { posts: true } } } : {}),

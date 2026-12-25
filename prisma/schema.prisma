@@ -385,6 +385,7 @@ model Activity {
   distance      Float // in meters
   calories      Int       @default(0)
   avgPace       Float? // min/km or speed
+  avgHeartRate  Int? // beats per minute, when a watch measured it
   maxSpeed      Float? // km/h or m/s
   elevationGain Float?    @default(0)
   routeData     Json? // Array of lat/lng/elevation track points
@@ -404,7 +405,9 @@ model Activity {
 
   /// The workout's id in Apple Health or Health Connect, for workouts imported
   /// from a watch. Unique per athlete, so importing twice cannot file the same
-  /// session again. Null for anything recorded in the app.
+  /// session again. A workout recorded in the app holds "app:" and the phone's
+  /// own id for it, so an upload repeated after a lost answer is recognised.
+  /// Null for anything saved before that.
   externalId String?
   /// Where an imported workout came from, as the health store names it, such
   /// as "Garmin Connect" or "Apple Watch".
