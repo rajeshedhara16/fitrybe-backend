@@ -6,6 +6,7 @@ const {
   canViewActivity,
 } = require('../utils/visibility');
 const { isBlockedBetween } = require('../utils/blocks');
+const { refreshAfterActivity } = require('../services/challenges');
 
 async function logActivity(req, res) {
   const {
@@ -87,6 +88,8 @@ async function logActivity(req, res) {
       },
     },
   });
+
+  await refreshAfterActivity(req.userId);
 
   // Optionally create a social post for this activity
   if (createPost) {
@@ -193,6 +196,7 @@ async function importActivities(req, res) {
 
   if (rows.length > 0) {
     await prisma.activity.createMany({ data: rows, skipDuplicates: true });
+    await refreshAfterActivity(req.userId);
   }
 
   res.status(201).json({
@@ -410,6 +414,7 @@ async function deleteActivity(req, res) {
   }
 
   await prisma.activity.delete({ where: { id: activity.id } });
+  await refreshAfterActivity(req.userId);
   res.status(204).send();
 }
 

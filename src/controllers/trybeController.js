@@ -6,6 +6,7 @@ const { createNotification } = require('../utils/notify');
 const { postVisibilityFilter } = require('../utils/visibility');
 const { serializePost, POST_INCLUDE } = require('./postController');
 const { blockedUserIds, isBlockedBetween } = require('../utils/blocks');
+const { openSince } = require('../services/challenges');
 
 /** Roles that run a Trybe day to day: edit it, schedule events, remove members. */
 const MANAGERS = ['CREATOR', 'CAPTAIN'];
@@ -99,7 +100,11 @@ function serializeTrybe(trybe, userId) {
  * the person who caused it. Muting is checked here, at the source, so a muted
  * member is never notified rather than notified and filtered later.
  */
-async function notifyTrybeMembers(trybe, actorId, { type, title, body }) {
+async function notifyTrybeMembers(
+  trybe,
+  actorId,
+  { type, title, body, entityId = trybe.id }
+) {
   const recipients = await prisma.trybeMember.findMany({
     where: { trybeId: trybe.id, userId: { not: actorId }, notificationsMuted: false },
     select: { userId: true },
@@ -111,7 +116,7 @@ async function notifyTrybeMembers(trybe, actorId, { type, title, body }) {
       type,
       title,
       body,
-      entityId: trybe.id,
+      entityId,
     });
   }
   return recipients.length;
@@ -119,12 +124,16 @@ async function notifyTrybeMembers(trybe, actorId, { type, title, body }) {
 
 /**
  * Takes someone out of a Trybe along with what only made sense while they were
- * in it: their RSVPs to its events and their seat in its group chat.
+ * in it: their RSVPs to its events, their seat in its group chat, and their
+ * place in any challenge still open. Results that are final stay on record.
  */
 async function removeMembership(trybeId, userId) {
   await prisma.$transaction([
     prisma.trybeEventRsvp.deleteMany({ where: { userId, event: { trybeId } } }),
     prisma.conversationMember.deleteMany({ where: { userId, conversation: { trybeId } } }),
+    prisma.challengeParticipant.deleteMany({
+      where: { userId, challenge: { trybeId, endsOn: { gt: openSince(new Date()) } } },
+    }),
     prisma.trybeMember.deleteMany({ where: { trybeId, userId } }),
   ]);
 }
@@ -253,11 +262,18 @@ async function deleteTrybe(req, res) {
 
   // The chat goes with the Trybe, so its photos are read while it still exists.
   const chatMedia = await chatMediaFor({ conversation: { trybeId: ctx.trybe.id } });
+  const challenges = await prisma.challenge.findMany({
+    where: { trybeId: ctx.trybe.id },
+    select: { id: true },
+  });
 
   await prisma.$transaction([
     // Invites and event notices would otherwise point at nothing.
     prisma.notification.deleteMany({
       where: { entityId: ctx.trybe.id, type: { in: ['TRYBE_INVITE', 'TRYBE_EVENT'] } },
+    }),
+    prisma.notification.deleteMany({
+      where: { type: 'CHALLENGE', entityId: { in: challenges.map((c) => c.id) } },
     }),
     prisma.trybe.delete({ where: { id: ctx.trybe.id } }),
   ]);
@@ -812,6 +828,12 @@ async function setRsvp(req, res) {
 }
 
 module.exports = {
+  // Shared with challengeController, so both agree on who may see and run a Trybe.
+  MANAGERS,
+  EVERY_ROLE,
+  loadTrybe,
+  requireRole,
+  notifyTrybeMembers,
   listTrybes,
   createTrybe,
   getTrybe,

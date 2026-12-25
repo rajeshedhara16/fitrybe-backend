@@ -81,6 +81,8 @@ enum NotificationType {
   SYSTEM
   /// Something scheduled in a Trybe you belong to. Silenced per Trybe by muting.
   TRYBE_EVENT
+  /// A new challenge in a Trybe you belong to, or one you have just completed.
+  CHALLENGE
 }
 
 model User {
@@ -161,6 +163,8 @@ model User {
   blockedBy              UserBlock[]             @relation("BlockedRelation")
   deviceRegistrations    DeviceRegistration[]
   notificationPreference NotificationPreference?
+  challengesCreated      Challenge[]             @relation("ChallengeCreator")
+  challengeEntries       ChallengeParticipant[]
 }
 
 /// A member's report that a post breaks the rules. One per person per post, so
@@ -213,6 +217,79 @@ model TrybeEvent {
   rsvps TrybeEventRsvp[]
 
   @@index([trybeId, startsAt])
+}
+
+/// What a challenge counts, and so what `target` and `value` are measured in.
+enum ChallengeMetric {
+  /// Metres.
+  DISTANCE
+  /// Seconds.
+  ACTIVE_TIME
+  /// Workouts.
+  WORKOUTS
+  /// Days in a row with a workout.
+  STREAK
+}
+
+/// Something to reach together between two dates. Official ones are published
+/// by the server each month and belong to no Trybe; the rest are run by one.
+model Challenge {
+  id          String  @id @default(uuid())
+  /// "2027-01:run" on an official challenge, which is what stops the same
+  /// month's set being made twice. Null on a Trybe's own.
+  officialKey String? @unique
+
+  trybe     Trybe?  @relation(fields: [trybeId], references: [id], onDelete: Cascade)
+  trybeId   String?
+  /// Null on an official challenge, or if whoever made it deletes their account.
+  creator   User?   @relation("ChallengeCreator", fields: [creatorId], references: [id], onDelete: SetNull)
+  creatorId String?
+
+  title        String
+  description  String?
+  metric       ChallengeMetric
+  /// One of ACTIVITY_FAMILIES in services/challengeProgress.js. Null counts
+  /// every activity.
+  activityType String?
+  target       Int
+
+  /// Calendar days, first and last both included. When each begins depends on
+  /// where the athlete is; see `dayOffsets`.
+  startsOn  DateTime @db.Date
+  endsOn    DateTime @db.Date
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  participants ChallengeParticipant[]
+
+  @@index([trybeId, endsOn])
+  @@index([endsOn])
+}
+
+/// One athlete in one challenge, with how far they have got.
+model ChallengeParticipant {
+  id          String    @id @default(uuid())
+  challenge   Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  challengeId String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId      String
+
+  /// Minutes from UTC at each midnight of the challenge where this athlete is,
+  /// including the one it ends on. What makes a day their own day.
+  dayOffsets Int[]
+
+  /// Worked out from their workouts whenever those change; never added to.
+  value           Int       @default(0)
+  /// The workout that brought them to `value`. Settles ties.
+  reachedAt       DateTime?
+  completedAt     DateTime?
+  /// Set once they have been told, and kept, so nobody is told twice.
+  congratulatedAt DateTime?
+  joinedAt        DateTime  @default(now())
+
+  @@unique([challengeId, userId])
+  @@index([userId])
+  @@index([challengeId, value(sort: Desc), reachedAt])
 }
 
 /// A member saying they are going. Not going is the absence of a row.
@@ -438,6 +515,7 @@ model Trybe {
   conversations Conversation[]
   events        TrybeEvent[]
   posts         Post[]
+  challenges    Challenge[]
 
   @@index([creatorId])
 }
@@ -647,6 +725,7 @@ model NotificationPreference {
   invites     Boolean @default(true)
   messages    Boolean @default(true)
   trybeEvents Boolean @default(true)
+  challenges  Boolean @default(true)
 
   updatedAt DateTime @updatedAt
 }

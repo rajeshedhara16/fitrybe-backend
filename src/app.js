@@ -19,6 +19,7 @@ const cliqueRoutes = require('./routes/cliqueRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const goalRoutes = require('./routes/goalRoutes');
 const achievementRoutes = require('./routes/achievementRoutes');
+const challengeRoutes = require('./routes/challengeRoutes');
 const subscriptionRoutes = require('./routes/subscriptionRoutes');
 
 const app = express();
@@ -87,6 +88,7 @@ app.use('/api/cliques', cliqueRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/goals', goalRoutes);
 app.use('/api/achievements', achievementRoutes);
+app.use('/api/challenges', challengeRoutes);
 app.use('/api/subscription', subscriptionRoutes);
 
 app.use(notFoundHandler);

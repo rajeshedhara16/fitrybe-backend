@@ -37,6 +37,7 @@ const notificationPreferencesSchema = z
     invites: z.boolean(),
     messages: z.boolean(),
     trybeEvents: z.boolean(),
+    challenges: z.boolean(),
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, {

@@ -32,6 +32,7 @@ const CATEGORY_BY_TYPE = {
   CLIQUE_INVITE: 'invites',
   MESSAGE: 'messages',
   TRYBE_EVENT: 'trybeEvents',
+  CHALLENGE: 'challenges',
   SYSTEM: null,
 };
 
@@ -62,6 +63,7 @@ const DEFAULT_PREFERENCES = {
   invites: true,
   messages: true,
   trybeEvents: true,
+  challenges: true,
 };
 
 let app = null;

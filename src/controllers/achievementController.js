@@ -1,12 +1,16 @@
 const prisma = require('../config/prisma');
+const { statsFor } = require('../services/challenges');
 
 async function getUserAchievements(req, res) {
   const userId = req.userId;
 
-  const unlockedList = await prisma.userAchievement.findMany({
-    where: { userId },
-    orderBy: { unlockedAt: 'desc' },
-  });
+  const [unlockedList, challengeStats] = await Promise.all([
+    prisma.userAchievement.findMany({
+      where: { userId },
+      orderBy: { unlockedAt: 'desc' },
+    }),
+    statsFor(userId),
+  ]);
 
   const unlockedMap = {};
   for (const item of unlockedList) {
@@ -20,6 +24,9 @@ async function getUserAchievements(req, res) {
     unlockedCount: unlockedList.length,
     unlockedMap,
     achievements: unlockedList,
+    // What the challenge badges are measured from. Places and wins depend on
+    // everyone else, so only the server can count them.
+    challengeStats,
   });
 }
 
