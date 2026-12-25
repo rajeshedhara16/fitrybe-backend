@@ -1,15 +1,17 @@
 const prisma = require('../config/prisma');
 const { statsFor } = require('../services/challenges');
+const { groupStatsFor } = require('../services/groupStats');
 
 async function getUserAchievements(req, res) {
   const userId = req.userId;
 
-  const [unlockedList, challengeStats] = await Promise.all([
+  const [unlockedList, challengeStats, groupStats] = await Promise.all([
     prisma.userAchievement.findMany({
       where: { userId },
       orderBy: { unlockedAt: 'desc' },
     }),
     statsFor(userId),
+    groupStatsFor(userId),
   ]);
 
   const unlockedMap = {};
@@ -27,6 +29,8 @@ async function getUserAchievements(req, res) {
     // What the challenge badges are measured from. Places and wins depend on
     // everyone else, so only the server can count them.
     challengeStats,
+    // Likewise for training together: it takes the other people's workouts.
+    groupStats,
   });
 }
 
