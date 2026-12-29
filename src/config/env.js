@@ -213,6 +213,22 @@ if (!mail.enabled && nodeEnv === 'production') {
   );
 }
 
+// Fitrybe Pro. RevenueCat reports every payment to
+// /api/subscription/webhook, carrying this value as its Authorization header.
+// It is a real secret: anyone holding it could hand out Pro.
+const revenueCat = {
+  webhookSecret: (process.env.REVENUECAT_WEBHOOK_SECRET || '').trim(),
+};
+revenueCat.enabled = Boolean(revenueCat.webhookSecret);
+
+// Nothing is lost while it is unset: the app asks RevenueCat itself who is Pro.
+if (!revenueCat.enabled && nodeEnv === 'production') {
+  console.error(
+    '[fitrybe] Subscriptions are NOT configured — payments will not be ' +
+      'recorded on this server. Set REVENUECAT_WEBHOOK_SECRET.'
+  );
+}
+
 module.exports = {
   nodeEnv,
   port: parseInt(process.env.PORT, 10) || 4000,
@@ -229,4 +245,5 @@ module.exports = {
   apple,
   mail,
   push,
+  revenueCat,
 };

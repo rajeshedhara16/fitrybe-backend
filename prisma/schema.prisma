@@ -771,10 +771,19 @@ model Subscription {
   id        String   @id @default(uuid())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId    String   @unique
-  plan      String   @default("MONTHLY") // MONTHLY, ANNUAL, TRIAL
-  status    String   @default("ACTIVE") // ACTIVE, CANCELLED, EXPIRED
+  plan      String   @default("MONTHLY") // MONTHLY, ANNUAL
+  status    String   @default("ACTIVE") // ACTIVE, CANCELLED (runs out at expiresAt), EXPIRED
   startDate DateTime @default(now())
   expiresAt DateTime
+
+  // From RevenueCat, the only thing that writes here. A row with no store was
+  // never paid for and does not make anyone Pro.
+  store       String? // APP_STORE, PLAY_STORE, ...
+  productId   String?
+  environment String? // SANDBOX for test purchases, else PRODUCTION
+  isTrial     Boolean   @default(false)
+  lastEventAt DateTime? // so a late event cannot undo a newer one
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

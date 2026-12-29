@@ -21,6 +21,7 @@ const goalRoutes = require('./routes/goalRoutes');
 const achievementRoutes = require('./routes/achievementRoutes');
 const challengeRoutes = require('./routes/challengeRoutes');
 const subscriptionRoutes = require('./routes/subscriptionRoutes');
+const { receiveRevenueCatEvent } = require('./controllers/subscriptionController');
 
 const app = express();
 
@@ -61,6 +62,10 @@ app.use(
 );
 app.use(express.json({ limit: '5mb' }));
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
+
+// Ahead of the limiter: every payment arrives from RevenueCat's few addresses,
+// so a busy day would use up the allowance. It carries its own secret.
+app.post('/api/subscription/webhook', receiveRevenueCatEvent);
 
 // Baseline limiter across the whole API; auth routes layer a stricter one on top.
 app.use(

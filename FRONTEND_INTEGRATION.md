@@ -762,37 +762,31 @@ profile field, and enforced by the server rather than by the client.
 
 ### Endpoints
 #### 1. Pro Subscription
+Payments go through Apple and Google by way of RevenueCat, inside the app. The
+app asks RevenueCat who is Pro; this server keeps its own record.
+
 - **Get Status**: `GET /api/subscription/status`
-  - Response (200 OK):
+  - Response (200 OK). `subscription` is `null` and `status` is `FREE_TIER` for
+    someone who has never subscribed:
     ```json
     {
       "isPro": true,
       "status": "PRO_ACTIVE",
       "subscription": {
-        "id": "sub-uuid-1",
-        "userId": "u-123",
-        "plan": "MONTHLY",
+        "plan": "ANNUAL",
         "status": "ACTIVE",
         "startDate": "2026-08-01T00:00:00.000Z",
-        "expiresAt": "2026-09-01T00:00:00.000Z"
+        "expiresAt": "2027-08-01T00:00:00.000Z",
+        "store": "APP_STORE",
+        "isTrial": false,
+        "willRenew": true
       }
     }
     ```
-- **Subscribe**: `POST /api/subscription/subscribe`
-  - Body: `{ "plan": "MONTHLY" }` // Allowed: "MONTHLY", "ANNUAL", "TRIAL"
-  - Response (201 Created):
-    ```json
-    {
-      "message": "Subscription updated successfully",
-      "isPro": true,
-      "subscription": {
-        "plan": "MONTHLY",
-        "status": "ACTIVE",
-        "expiresAt": "2026-09-01T00:00:00.000Z"
-      }
-    }
-    ```
-- **Cancel Subscription**: `POST /api/subscription/cancel`
+- **RevenueCat webhook**: `POST /api/subscription/webhook`
+  - Called by RevenueCat only, with `REVENUECAT_WEBHOOK_SECRET` as its
+    `Authorization` header. There is no endpoint that lets the app make someone
+    Pro.
 
 #### 2. Gamified Achievements Closet
 - **Get Achievements Progress**: `GET /api/achievements`
@@ -916,11 +910,6 @@ class ApiService {
 
   static Future<Map<String, dynamic>> getSubscriptionStatus() async {
     final res = await http.get(Uri.parse('$baseUrl/subscription/status'), headers: _headers);
-    return jsonDecode(res.body);
-  }
-
-  static Future<Map<String, dynamic>> subscribe(String plan) async {
-    final res = await http.post(Uri.parse('$baseUrl/subscription/subscribe'), headers: _headers, body: jsonEncode({'plan': plan}));
     return jsonDecode(res.body);
   }
 }
